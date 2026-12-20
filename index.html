@@ -151,7 +151,7 @@ function renderScore(){
  rows.slice(0,6).forEach(function(r,i){var d=document.createElement("div");if(r.me)d.className="me";
   var a=document.createElement("span"),b=document.createElement("span");a.textContent=(i+1)+". "+r.n;b.textContent=r.k;d.appendChild(a);d.appendChild(b);el.appendChild(d)})}
 /* Put your Render URL here, e.g. "wss://ar-arena-relay.onrender.com". Leave "" for solo / claude.ai. */
-var RELAY_URL="";
+var RELAY_URL="https://arshoot.onrender.com/";
 function relayRoom(){
  var ws,myId=null,kh=[],ph=[],peers=[],lastP=null,closed=false,tries=0;
  var api={
