@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AR Arena</title>
+<meta name="claude:search" content="AR Arena is a mobile first-person shooter that uses your phone camera as the battlefield. Aim by moving your phone, shoot floating drones around your room, and compete with friends in a live free-for-all scoreboard. Looks like a Call of Duty style HUD overlay on your real surroundings.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<style>
+:root{--bg:#0b0d10;--fg:#f2f5f7;--accent:#ff3b3b;--glass:rgba(10,14,20,.55);box-sizing:border-box}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;touch-action:none}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#hud{position:fixed;inset:0;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+.bar{position:absolute;top:18%;bottom:18%;width:7px;background:rgba(255,255,255,.2);border-radius:4px;overflow:hidden}
+.bar i{position:absolute;left:0;right:0;bottom:0;background:#fff;transition:height .15s}
+#hp{left:14px}#am{right:14px}
+.num{position:absolute;font-weight:700;font-size:14px;text-shadow:0 1px 3px #000}
+#hpn{left:26px;top:16%}#amn{right:26px;top:16%}
+#mode{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:var(--glass);padding:6px 14px;border-radius:8px;font-weight:700;letter-spacing:.08em;font-size:13px;text-align:center}
+#mode small{display:block;font-weight:500;opacity:.8;letter-spacing:0}
+#score{position:absolute;top:56px;left:60px;font-size:13px;background:var(--glass);border-radius:8px;padding:6px 10px;min-width:130px}
+#score div{display:flex;justify-content:space-between;gap:14px;margin:2px 0}
+#score .me{color:#ffd24a;font-weight:700}
+#feed{position:absolute;top:56px;right:60px;text-align:right;font-size:13px;text-shadow:0 1px 3px #000}
+#msg{position:absolute;left:0;right:0;top:62%;text-align:center;font-weight:800;letter-spacing:.12em;color:#ff5c5c;text-shadow:0 1px 4px #000}
+#dmg{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 35%,rgba(220,20,20,.75));opacity:0;transition:opacity .25s}
+.btn{position:absolute;pointer-events:auto;border:2px solid rgba(255,255,255,.85);border-radius:50%;background:rgba(255,255,255,.08);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
+.btn:active{background:rgba(255,255,255,.3)}
+#fire{right:calc(50px + env(safe-area-inset-right,0px));bottom:calc(22% + env(safe-area-inset-bottom,0px));width:84px;height:84px}
+#aim{right:calc(150px + env(safe-area-inset-right,0px));bottom:calc(12% + env(safe-area-inset-bottom,0px));width:62px;height:62px}
+#rel{left:calc(60px + env(safe-area-inset-left,0px));bottom:calc(12% + env(safe-area-inset-bottom,0px));width:62px;height:62px}
+#start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(8,10,14,.92);z-index:5;padding:20px}
+#start .card{width:min(420px,100%);text-align:center}
+#start h1{margin:0 0 4px;font-size:34px;letter-spacing:.06em}
+#start p{opacity:.8;margin:6px 0 16px;font-size:14px;line-height:1.4}
+#start input{width:100%;padding:12px;margin:5px 0;border-radius:10px;border:1px solid #444;background:#161a20;color:#fff;font-size:16px;user-select:text;-webkit-user-select:text;touch-action:auto}
+#go{width:100%;padding:14px;margin-top:10px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:800;font-size:17px;letter-spacing:.1em}
+#note{font-size:12px;opacity:.65;margin-top:12px;min-height:16px}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div id="dmg"></div>
+  <div class="bar" id="hp"><i style="height:100%"></i></div><div class="num" id="hpn">500</div>
+  <div class="bar" id="am"><i style="height:100%"></i></div><div class="num" id="amn">27</div>
+  <div id="mode">FREE FOR ALL<small id="timer">3:00</small></div>
+  <div id="score"></div>
+  <div id="feed"></div>
+  <div id="msg"></div>
+  <div class="btn" id="rel">RELOAD</div>
+  <div class="btn" id="aim">AIM</div>
+  <div class="btn" id="fire">FIRE</div>
+</div>
+<div id="start"><div class="card">
+  <h1>AR ARENA</h1>
+  <p>Your room is the map. Move your phone to aim, shoot the drones, and beat your friends on the scoreboard. Everyone who types the same room code plays together live.</p>
+  <input id="name" placeholder="Your name" maxlength="12" autocomplete="off">
+  <input id="code" placeholder="Room code (e.g. squad1)" maxlength="16" autocomplete="off">
+  <button id="go">PLAY</button>
+  <div id="note">Best on a phone, held in landscape. Allow camera and motion access.</div>
+</div></div>
+<script>
+(function(){
+"use strict";
+var $=function(i){return document.getElementById(i)};
+var cv=$("c"),g=cv.getContext("2d"),cam=$("cam");
+var W=0,H=0,DPR=Math.min(window.devicePixelRatio||1,2);
+function resize(){W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;g.setTransform(DPR,0,0,DPR,0,0)}
+addEventListener("resize",resize);resize();
+
+/* ---------- state ---------- */
+var S={name:"Player",code:"lobby",hp:500,ammo:27,mag:27,reloading:0,kills:0,round:-1,aim:false,fire:false,lastShot:0,
+ recoil:0,down:0,lastHurt:0,dead:{},attacked:{},feed:[],room:null,roomSock:null,peers:[],useSensor:false,gotSensor:false,
+ yaw:0,pitch:0,q:[0,0,0,1],hasRoom:false,msg:"",msgUntil:0};
+var ROUND=180000;
+
+/* ---------- audio / haptics ---------- */
+var AC=null;
+function snd(f,d,type,vol){try{if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();var o=AC.createOscillator(),gn=AC.createGain();o.type=type||"square";o.frequency.setValueAtTime(f,AC.currentTime);o.frequency.exponentialRampToValueAtTime(Math.max(30,f/4),AC.currentTime+d);gn.gain.setValueAtTime(vol||.15,AC.currentTime);gn.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.connect(gn);gn.connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
+function buzz(n){try{navigator.vibrate&&navigator.vibrate(n)}catch(e){}}
+
+/* ---------- quaternion helpers ---------- */
+function qm(a,b){return[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]]}
+function qa(ax,ay,az,r){var s=Math.sin(r/2);return[ax*s,ay*s,az*s,Math.cos(r/2)]}
+function qrot(q,v){var x=v[0],y=v[1],z=v[2],qx=q[0],qy=q[1],qz=q[2],qw=q[3];
+ var ix=qw*x+qy*z-qz*y,iy=qw*y+qz*x-qx*z,iz=qw*z+qx*y-qy*x,iw=-qx*x-qy*y-qz*z;
+ return[ix*qw+iw*-qx+iy*-qz-iz*-qy,iy*qw+iw*-qy+iz*-qx-ix*-qz,iz*qw+iw*-qz+ix*-qy-iy*-qx]}
+function qconj(q){return[-q[0],-q[1],-q[2],q[3]]}
+function fromDevice(a,b,c,orient){
+ var d=Math.PI/180;
+ var q=qm(qm(qa(0,1,0,a*d),qa(1,0,0,b*d)),qa(0,0,1,-c*d));
+ q=qm(q,[-Math.SQRT1_2,0,0,Math.SQRT1_2]);
+ q=qm(q,qa(0,0,1,-orient*d));return q}
+function fromYP(y,p){return qm(qa(0,1,0,-y),qa(1,0,0,p))}
+function onOri(e){if(e.alpha==null)return;S.gotSensor=true;S.useSensor=true;
+ var o=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+ S.q=fromDevice(e.alpha,e.beta,e.gamma,o)}
+
+/* ---------- drones (same ids/times for everyone in the room) ---------- */
+function hash(n){var x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x)}
+var SPAWN=2200,LIFE=11000;
+function drones(now){
+ var out=[],cur=Math.floor(now/SPAWN);
+ for(var id=cur-Math.ceil(LIFE/SPAWN);id<=cur;id++){
+  var born=id*SPAWN,age=now-born;if(age<0||age>LIFE||S.dead[id])continue;
+  var base=hash(id)*Math.PI*2,sp=(hash(id+9)-.5)*.5;
+  var yaw=base+Math.sin(age/1000*(.6+hash(id+3)))*.35+sp*age/1000;
+  var pit=(hash(id+5)-.35)*.75;
+  out.push({id:id,age:age,yaw:yaw,pit:pit,d:[Math.sin(yaw)*Math.cos(pit),Math.sin(pit),-Math.cos(yaw)*Math.cos(pit)],r:.07})}
+ return out}
+
+/* ---------- projection ---------- */
+function fov(){return(S.aim?32:68)*Math.PI/180}
+function proj(dir){
+ var v=qrot(qconj(S.q),dir);if(v[2]>=-0.05)return null;
+ var f=(H/2)/Math.tan(fov()/2);
+ return{x:W/2+v[0]/-v[2]*f,y:H/2-v[1]/-v[2]*f,f:f}}
+
+/* ---------- gameplay ---------- */
+function say(t,ms){S.msg=t;S.msgUntil=performance.now()+(ms||1200)}
+function feed(t){S.feed.unshift({t:t,u:performance.now()+5000});S.feed.length=Math.min(S.feed.length,4)}
+function shoot(now){
+ if(S.down>now||S.reloading>now)return;
+ if(S.ammo<=0){reload();return}
+ if(now-S.lastShot<100)return;
+ S.lastShot=now;S.ammo--;S.recoil=1;snd(260,.09,"sawtooth",.2);buzz(15);
+ var best=null,bd=1e9,D=drones(Date.now());
+ for(var i=0;i<D.length;i++){var p=proj(D[i].d);if(!p)continue;
+  var r=Math.max(18,p.f*D[i].r),dx=p.x-W/2,dy=p.y-H/2,dd=Math.hypot(dx,dy);
+  if(dd<r&&dd<bd){bd=dd;best=D[i]}}
+ if(best){kill(best.id,true)}
+ if(S.ammo===0)reload()}
+function reload(){var n=performance.now();if(S.reloading>n||S.ammo===S.mag)return;S.reloading=n+1700;say("RELOADING",1600);snd(120,.25,"triangle",.2);
+ setTimeout(function(){S.ammo=S.mag;S.reloading=0},1700)}
+function kill(id,mine){
+ if(S.dead[id])return;S.dead[id]=1;
+ if(mine){S.kills++;snd(700,.15,"sine",.25);feed("You downed a drone");sync();
+  if(S.room)try{S.room.emit("kill",{id:id,n:S.name})}catch(e){}}}
+function hurt(n){var now=performance.now();S.hp=Math.max(0,S.hp-n);S.lastHurt=now;$("dmg").style.opacity=1;setTimeout(function(){$("dmg").style.opacity=.15},250);buzz(80);snd(90,.2,"sawtooth",.2);
+ if(S.hp<=0){S.down=now+3000;say("YOU WERE DOWN",2800);feed("You were downed");setTimeout(function(){S.hp=500;S.ammo=S.mag},3000)}}
+function sync(){if(S.room)try{S.room.presence({name:S.name,kills:S.kills,round:S.round})}catch(e){}}
+
+/* ---------- multiplayer (room capability) ---------- */
+function renderScore(){
+ var rows=[{n:S.name,k:S.kills,me:1}];
+ S.peers.forEach(function(p){var d=p.presence||{};if(p.isMe||!d.name||d.round!==S.round)return;rows.push({n:String(d.name).slice(0,12),k:+d.kills||0})});
+ rows.sort(function(a,b){return b.k-a.k});
+ var el=$("score");el.textContent="";
+ rows.slice(0,6).forEach(function(r,i){var d=document.createElement("div");if(r.me)d.className="me";
+  var a=document.createElement("span"),b=document.createElement("span");a.textContent=(i+1)+". "+r.n;b.textContent=r.k;d.appendChild(a);d.appendChild(b);el.appendChild(d)})}
+/* Put your Render URL here, e.g. "wss://ar-arena-relay.onrender.com". Leave "" for solo / claude.ai. */
+var RELAY_URL="";
+function relayRoom(){
+ var ws,myId=null,kh=[],ph=[],peers=[],lastP=null,closed=false,tries=0;
+ var api={
+  emit:function(t,d){if(t==="kill"&&ws&&ws.readyState===1)ws.send(JSON.stringify({t:"kill",id:d.id,n:d.n}))},
+  presence:function(p){lastP=p;if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:"presence",p:p}))},
+  on:function(t,f){if(t==="kill")kh.push(f)},
+  onPeers:function(f){ph.push(f)}
+ };
+ function open(){
+  ws=new WebSocket(RELAY_URL);
+  ws.onopen=function(){tries=0;ws.send(JSON.stringify({t:"join",code:S.code}));if(lastP)api.presence(lastP);say("CONNECTED",1200)};
+  ws.onmessage=function(e){var m;try{m=JSON.parse(e.data)}catch(x){return}
+   if(m.t==="hello")myId=m.id;
+   else if(m.t==="peers"){peers=m.peers.map(function(p){return{isMe:p.id===myId,presence:p.presence}});ph.forEach(function(f){f({peers:peers})})}
+   else if(m.t==="kill"){kh.forEach(function(f){f({isMe:false,data:{id:m.id,n:m.n}})})}};
+  ws.onclose=function(){if(closed)return;tries++;setTimeout(open,Math.min(8000,1000*tries))};
+  ws.onerror=function(){try{ws.close()}catch(x){}}
+ }
+ say("CONNECTING… (server may take a minute to wake)",4000);
+ open();return api}
+async function connect(){
+ try{
+  if(RELAY_URL){S.room=relayRoom();
+   S.room.on("kill",function(m){var d=m.data||{};if(typeof d.id!=="number")return;S.dead[d.id]=1;feed(String(d.n||"Someone").slice(0,12)+" downed a drone")});
+   S.room.onPeers(function(c){S.peers=c.peers.slice();renderScore()});
+   sync();return}
+  var base=await claude.use("room");if(!base)return;
+  var r=base;try{if(base.join)r=await base.join("ar-"+S.code)||base}catch(e){r=base}
+  S.room=r;
+  r.on("kill",function(m){var d=m.data||{};if(m.isMe||typeof d.id!=="number")return;S.dead[d.id]=1;feed(String(d.n||"Someone").slice(0,12)+" downed a drone")});
+  r.onPeers(function(c){S.peers=c.peers.slice();renderScore()});
+  sync();
+ }catch(e){}}
+
+/* ---------- loop ---------- */
+var last=performance.now(),fx=[];
+function draw(now){
+ requestAnimationFrame(draw);var dt=Math.min(.05,(now-last)/1000);last=now;
+ var wall=Date.now(),rd=Math.floor(wall/ROUND);
+ if(rd!==S.round){S.round=rd;S.kills=0;S.dead={};S.attacked={};sync();renderScore()}
+ var rem=Math.max(0,ROUND-(wall%ROUND)),m=Math.floor(rem/60000),s=Math.floor(rem/1000)%60;
+ $("timer").textContent=m+":"+(s<10?"0":"")+s;
+ if(!S.useSensor)S.q=fromYP(S.yaw,S.pitch);
+ g.clearRect(0,0,W,H);
+ if(!cam.srcObject){g.fillStyle="#0e1218";g.fillRect(0,0,W,H);g.strokeStyle="rgba(255,255,255,.06)";g.lineWidth=1;
+  for(var gx=0;gx<W;gx+=40){g.beginPath();g.moveTo(gx,0);g.lineTo(gx,H);g.stroke()}for(var gy=0;gy<H;gy+=40){g.beginPath();g.moveTo(0,gy);g.lineTo(W,gy);g.stroke()}}
+ if(S.fire)shoot(now);
+ var D=drones(wall);
+ D.forEach(function(d){
+  /* drone attacks */
+  if(d.age>2500&&S.down<now){var slot=Math.floor((d.age-2500)/4000);if(S.attacked[d.id]!==slot){S.attacked[d.id]=slot;hurt(20)}}
+  var p=proj(d.d);
+  if(!p){/* edge arrow */var v=qrot(qconj(S.q),d.d),a=Math.atan2(-v[1],v[0]);var ex=W/2+Math.cos(a)*(W/2-24),ey=H/2+Math.sin(a)*(H/2-24);
+   g.fillStyle="rgba(255,70,70,.85)";g.beginPath();g.arc(ex,ey,7,0,7);g.fill();return}
+  var r=Math.max(14,p.f*d.r),pulse=1+Math.sin(now/180+d.id)*.06;
+  g.save();g.translate(p.x,p.y);g.scale(pulse,pulse);
+  g.fillStyle="rgba(20,24,32,.92)";g.beginPath();g.arc(0,0,r,0,7);g.fill();
+  g.strokeStyle="#ff3b3b";g.lineWidth=Math.max(2,r*.12);g.beginPath();g.arc(0,0,r,0,7);g.stroke();
+  g.fillStyle="#ff3b3b";g.beginPath();g.arc(0,0,r*.32,0,7);g.fill();
+  g.strokeStyle="rgba(255,255,255,.7)";g.lineWidth=2;g.beginPath();g.moveTo(-r*1.5,0);g.lineTo(-r*1.05,0);g.moveTo(r*1.05,0);g.lineTo(r*1.5,0);g.stroke();
+  g.restore()});
+ /* regen */
+ if(S.hp>0&&S.hp<500&&now-S.lastHurt>5000)S.hp=Math.min(500,S.hp+120*dt);
+ /* crosshair / sight */
+ var cx=W/2,cy=H/2;
+ if(S.aim){var bw=Math.min(W,H)*.22;g.fillStyle="rgba(0,0,0,.35)";g.fillRect(cx-bw,cy-bw*.85,bw*2,bw*1.7);
+  g.strokeStyle="rgba(255,255,255,.35)";g.lineWidth=3;g.strokeRect(cx-bw,cy-bw*.85,bw*2,bw*1.7);
+  g.fillStyle="#ff3030";g.beginPath();g.arc(cx,cy,3.5,0,7);g.fill()}
+ else{g.strokeStyle="rgba(255,255,255,.9)";g.lineWidth=2;g.beginPath();g.moveTo(cx-14,cy);g.lineTo(cx-5,cy);g.moveTo(cx+5,cy);g.lineTo(cx+14,cy);g.moveTo(cx,cy-14);g.lineTo(cx,cy-5);g.moveTo(cx,cy+5);g.lineTo(cx,cy+14);g.stroke()}
+ /* gun */
+ S.recoil=Math.max(0,S.recoil-dt*8);
+ if(!S.aim){var gx2=W*.62,gy2=H*.82+S.recoil*10,sc=Math.min(W,H)/420;
+  g.save();g.translate(gx2+S.recoil*-6,gy2);g.scale(sc,sc);
+  g.fillStyle="#15181c";g.beginPath();g.moveTo(-120,20);g.lineTo(150,-10);g.lineTo(250,-6);g.lineTo(250,12);g.lineTo(140,22);g.lineTo(60,60);g.lineTo(30,130);g.lineTo(-20,130);g.lineTo(0,50);g.lineTo(-120,60);g.closePath();g.fill();
+  g.fillStyle="#2a2f36";g.fillRect(150,-16,100,8);g.fillStyle="#0c0e10";g.fillRect(30,-24,46,16);g.fillStyle="#ff3030";g.fillRect(48,-20,6,6);
+  if(S.recoil>.6){g.fillStyle="rgba(255,210,90,.9)";g.beginPath();g.arc(262,3,22*S.recoil,0,7);g.fill()}
+  g.restore()}
+ /* HUD */
+ $("hp").firstChild.style.height=(S.hp/5)+"%";$("hpn").textContent=Math.round(S.hp);
+ $("am").firstChild.style.height=(S.ammo/S.mag*100)+"%";$("amn").textContent=S.ammo;
+ $("am").firstChild.style.background=S.ammo<=9?"#ffc83a":"#fff";
+ var txt=S.msgUntil>now?S.msg:(S.ammo<=9&&S.ammo>0?"LOW AMMO":(S.ammo===0?"RELOAD":""));$("msg").textContent=txt;
+ var f=$("feed");f.textContent="";S.feed=S.feed.filter(function(x){return x.u>now});S.feed.forEach(function(x){var d=document.createElement("div");d.textContent=x.t;f.appendChild(d)})}
+
+/* ---------- input ---------- */
+function hold(id,on,off){var e=$(id);
+ ["pointerdown"].forEach(function(t){e.addEventListener(t,function(ev){ev.preventDefault();try{e.setPointerCapture(ev.pointerId)}catch(x){}on()})});
+ ["pointerup","pointercancel"].forEach(function(t){e.addEventListener(t,function(ev){ev.preventDefault();off&&off()})})}
+hold("fire",function(){S.fire=true},function(){S.fire=false});
+hold("aim",function(){S.aim=!S.aim;$("aim").style.background=S.aim?"rgba(120,255,220,.35)":""});
+hold("rel",reload);
+var drag=null;
+addEventListener("pointerdown",function(e){if(e.target.closest&&e.target.closest(".btn,#start"))return;drag={x:e.clientX,y:e.clientY}});
+addEventListener("pointermove",function(e){if(!drag||S.useSensor)return;var k=(S.aim?.0025:.006);S.yaw+=(e.clientX-drag.x)*k;S.pitch=Math.max(-1.3,Math.min(1.3,S.pitch-(e.clientY-drag.y)*k));drag={x:e.clientX,y:e.clientY}});
+addEventListener("pointerup",function(){drag=null});
+addEventListener("keydown",function(e){if(e.code==="Space")S.fire=true;if(e.key==="r")reload();if(e.key==="z"){S.aim=!S.aim}});
+addEventListener("keyup",function(e){if(e.code==="Space")S.fire=false});
+
+/* ---------- start ---------- */
+try{var sv=localStorage.getItem("ar-name");if(sv)$("name").value=sv;var sc=localStorage.getItem("ar-code");if(sc)$("code").value=sc}catch(e){}
+$("go").addEventListener("click",async function(){
+ S.name=($("name").value||"Player").trim().slice(0,12)||"Player";
+ S.code=($("code").value||"lobby").trim().toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,16)||"lobby";
+ try{localStorage.setItem("ar-name",S.name);localStorage.setItem("ar-code",S.code)}catch(e){}
+ $("note").textContent="Starting…";
+ try{if(window.AudioContext||window.webkitAudioContext){AC=AC||new (window.AudioContext||window.webkitAudioContext)()}}catch(e){}
+ try{if(typeof DeviceOrientationEvent!=="undefined"&&typeof DeviceOrientationEvent.requestPermission==="function"){await DeviceOrientationEvent.requestPermission()}}catch(e){}
+ addEventListener("deviceorientation",onOri,true);
+ try{var st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});cam.srcObject=st;await cam.play()}catch(e){}
+ $("start").style.display="none";
+ try{if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(function(){})}catch(e){}
+ try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock("landscape").catch(function(){})}catch(e){}
+ setTimeout(function(){if(!S.gotSensor)say("NO MOTION SENSOR: DRAG TO AIM",3000)},1500);
+ connect();renderScore();
+ if(!cam.srcObject)say("NO CAMERA: PLAYING ON A GRID",2500);
+});
+requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
